@@ -1,5 +1,7 @@
 # DocMind: RAG Assistant for the Brazilian Stock Market
 
+🇧🇷 [Leia em português](README.pt-BR.md)
+
 [![Tests](https://github.com/miguel-piedade-cs/Chat_Bot_analise_financeira/actions/workflows/tests.yml/badge.svg)](https://github.com/miguel-piedade-cs/Chat_Bot_analise_financeira/actions/workflows/tests.yml)
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/miguel-piedade-cs/Chat_Bot_analise_financeira/blob/main/notebooks/CKP02_DocMind_RAG.ipynb)
 
