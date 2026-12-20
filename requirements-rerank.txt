@@ -1,0 +1,4 @@
+# Optional: cross-encoder reranking (RAG_RERANK=1).
+# Installs PyTorch; on CPU-only machines see https://pytorch.org for a smaller wheel.
+-r requirements.txt
+sentence-transformers>=3,<6

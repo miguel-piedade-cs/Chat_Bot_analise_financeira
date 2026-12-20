@@ -1,106 +1,118 @@
-# AnalistaBot — CKP02 DocMind RAG
+# DocMind: RAG Assistant for the Brazilian Stock Market
 
-**FIAP · Prompt Engineering and Artificial Intelligence · 2º semestre de 2026 · Turma 1CCPI**
+[![Tests](https://github.com/miguel-piedade-cs/Chat_Bot_analise_financeira/actions/workflows/tests.yml/badge.svg)](https://github.com/miguel-piedade-cs/Chat_Bot_analise_financeira/actions/workflows/tests.yml)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/miguel-piedade-cs/Chat_Bot_analise_financeira/blob/main/notebooks/CKP02_DocMind_RAG.ipynb)
 
-**Integrantes**
+An educational chatbot that answers questions about **stock analysis and the Brazilian capital markets**, grounding every answer in official documents from the Brazilian securities regulator (CVM) and citing the exact passages it used.
 
-- Miguel Piedade — RM 572445
+Built with Python, LangChain, ChromaDB, Ollama, RAGAS and Gradio.
 
-## 1. Apresentação
+> **Disclaimer:** this project is for educational purposes only. It does not provide real-time quotes, personalized investment recommendations or any guarantee of returns.
 
-O **AnalistaBot** é um assistente educacional sobre **análise de ações e mercado de capitais brasileiro**, desenvolvido a partir do domínio adotado no CKP01. Nesta segunda etapa, a aplicação incorpora *Retrieval-Augmented Generation* (RAG) para fundamentar respostas em documentos oficiais.
+---
 
-O projeto é voltado a estudantes e investidores iniciantes interessados em compreender instrumentos financeiros, riscos, indicadores e mecanismos de proteção ao investidor. O assistente não fornece cotações em tempo real, recomendações personalizadas de investimento ou garantias de rentabilidade.
+## Overview
 
-O pipeline foi organizado em módulos reutilizáveis, incluindo a função `app.rag.buscar(consulta)`, prevista para integração como ferramenta na próxima etapa (CKP03).
+DocMind (the assistant persona inside the app is called **AnalistaBot**) is aimed at students and beginner investors who want to understand financial instruments, risks and investor-protection mechanisms. It uses Retrieval-Augmented Generation (RAG): instead of answering from the model's memory alone, it retrieves relevant passages from a curated document base and generates an answer based only on them.
 
-## 2. Base de conhecimento
+Beyond the chatbot itself, the project is a small **measurement exercise**: two chunking strategies are compared with an automated evaluation framework (RAGAS), every run's raw scores are versioned in `resultados/`, and the variation between runs is reported instead of hidden.
 
-A base é composta por **cinco publicações da Comissão de Valores Mobiliários (CVM)**, preservadas em `data/documentos/`:
+The pipeline is split into reusable modules. The function `app.rag.buscar(consulta)` exposes retrieval so it can be plugged into an agent as a tool.
 
-| Documento | Tema |
+## Features
+
+- **Grounded answers with citations**: every response cites chunk IDs (e.g. `[512_000191]`) that map to file, page and official URL. Answers citing a chunk that was not retrieved are rejected.
+- **Metadata filtering**: restrict retrieval by document category using ChromaDB `where` filters.
+- **Optional reranking**: reorders retrieved passages with the cross-encoder `cross-encoder/ms-marco-MiniLM-L-6-v2`.
+- **Gradio interface**: a RAG tab (answers with sources), a conversational tab with session memory (about 1,200 tokens) and a structured-output tab.
+- **Structured outputs**: Pydantic schemas for validation and provenance tracking.
+- **Evaluated with RAGAS**: chunking strategies compared on faithfulness and answer relevancy.
+- **Offline test suite**: 15 pytest tests that run without API keys or paid calls (see [Tests](#tests)).
+
+## Knowledge base
+
+Five public CVM publications, stored in `data/documentos/`:
+
+| Document | Topic |
 |---|---|
-| Day Trade | Operações de curtíssimo prazo e seus riscos |
+| Day Trade | Short-term trading and its risks |
 | BDR | Brazilian Depositary Receipts |
-| MRP | Mecanismo de Ressarcimento de Prejuízos |
-| Suitability | Adequação de produtos ao perfil do investidor |
-| Investidor 60+ | Educação e proteção do investidor idoso |
+| MRP | Loss compensation mechanism (Mecanismo de Ressarcimento de Prejuízos) |
+| Suitability | Matching products to the investor's profile |
+| Investidor 60+ | Education and protection for senior investors |
 
-Os arquivos de origem, títulos, categorias e respectivos **links oficiais** são identificados em `data/fontes.json` e no notebook. A base utilizada possui **160 páginas físicas**, das quais **152 contêm texto**, conforme o levantamento registrado na execução do projeto.
+Together they total **160 pages (152 with extractable text)**. Titles, categories and official source links are listed in `data/fontes.json`; SHA-256 hashes of the PDFs are recorded in `resultados/verificacao_entrega.json`.
 
-
-
-## 3. Arquitetura RAG
-
-O processamento segue as etapas:
+## Architecture
 
 ```text
-Documentos PDF/TXT/MD
+PDF / TXT / MD documents
         ↓ load
-Extração de texto e metadados
+Text extraction + metadata
         ↓ split
 RecursiveCharacterTextSplitter
         ↓ embed
-nomic-embed-text (Ollama)
+nomic-embed-text (Ollama, local)
         ↓ store
-ChromaDB persistente (local)
+ChromaDB (persistent, local)
         ↓ retrieve
-Busca semântica + filtro opcional por metadados
+Semantic search + optional metadata filter (+ optional reranking)
         ↓ generate
-Gemma 4 via Ollama Cloud (temperature=0)
+Gemma 4 via Ollama Cloud (temperature = 0)
         ↓
-Resposta fundamentada com citações de fontes
+Grounded answer with source citations
 ```
 
-A implementação está distribuída principalmente entre `app/documentos.py` (ingestão e preparação) e `app/rag.py` (indexação, recuperação e geração). O `RecursiveCharacterTextSplitter` utiliza `separators=["\n\n", "\n", ". ", " ", ""]`.
+- **Ingestion and preparation:** `app/documentos.py`
+- **Indexing, retrieval and generation:** `app/rag.py`
+- **Evaluation:** `app/evaluation.py`
+- **Splitter separators:** `["\n\n", "\n", ". ", " ", ""]`
+- **Vector store:** `chromadb.PersistentClient`, with one collection per chunking setup (`analise_de_acoes_chunk_256`, `analise_de_acoes_chunk_512`)
+- **Embeddings:** `nomic-embed-text` (768 dimensions), run locally through Ollama
+- **Generation:** Gemma 4 through Ollama Cloud. The model is configured as `gemma4:cloud`; when the app calls the cloud API directly it uses the remote identifier `gemma4:31b` (this is the name printed in the notebook).
 
-Para o armazenamento vetorial é utilizado `chromadb.PersistentClient`, com coleções separadas por configuração: `analise_de_acoes_chunk_256` e `analise_de_acoes_chunk_512`. Os embeddings são produzidos com `OllamaEmbeddings(model="nomic-embed-text")`, incluindo operações de consulta e de documentos (`embed_query` e `embed_documents`). O modelo produz vetores de 768 dimensões.
+## Chunking experiment and evaluation
 
-**Infraestrutura de modelos:** o modelo gerador é `gemma4:cloud`, configurado com temperatura zero. Os embeddings utilizam exatamente o modelo `nomic-embed-text`, porém **são executados no Ollama local ou no ambiente do notebook**, enquanto a geração utiliza a nuvem.
+Two chunking configurations were compared, both with 12.5% overlap, using the same six test questions (`data/perguntas_teste.json`). Answers were scored with [RAGAS](https://docs.ragas.io/) on:
 
-## 4. Comparação de chunking e avaliação RAGAS
+- **Faithfulness**: how well the answer is supported by the retrieved context
+- **Answer relevancy**: how well the answer addresses the question
 
-Foram comparadas duas configurações de divisão de texto, ambas com sobreposição de **12,5%**:
-
-| Configuração | `chunk_size` | `chunk_overlap` | Total de chunks |
+| Config | `chunk_size` | `chunk_overlap` | Chunks |
 |---|---:|---:|---:|
 | A | 256 | 32 | 835 |
-| **B — escolhida** | **512** | **64** | **448** |
+| **B (selected)** | **512** | **64** | **448** |
 
-As duas configurações foram avaliadas com as **mesmas seis perguntas**. O RAGAS foi utilizado para medir *faithfulness* (fundamentação da resposta nos contextos recuperados) e *answer_relevancy* (relevância da resposta em relação à pergunta).
+Selection rule: highest mean faithfulness, with answer relevancy as the tiebreaker. All runs were done **without reranking** to isolate the effect of chunk size.
 
-### Resultados experimentais
+### Results across runs
 
-| Configuração | Faithfulness médio | Answer relevancy médio |
-|---|---:|---:|
-| 256/32 | 0,8958 | 0,8486 |
-| **512/64** | **0,9237** | **0,8964** |
+RAGAS uses an LLM as the judge, so scores change from one execution to the next even with `temperature = 0`. Three independent runs are kept in the repository:
 
-**Configuração escolhida: 512/64.** Ela apresentou maior *faithfulness* médio e maior *answer relevancy* médio no conjunto de seis perguntas. Os valores acima correspondem aos resultados informados para a execução de **09/10/2026**; a reprodução pode depender da disponibilidade dos modelos e serviços.
+| Run | Where the raw data lives | Faithfulness 256 | Faithfulness 512 | Relevancy 256 | Relevancy 512 |
+|---|---|---:|---:|---:|---:|
+| Reference run (2026-10-09) | `resultados/` | 0.8958 | **0.9237** | 0.8486 | **0.8964** |
+| Notebook run (Colab) | outputs of `notebooks/CKP02_DocMind_RAG.ipynb` | 0.8427 | **0.9220** | 0.8705 | **0.8976** |
+| Initial run | `resultados/experimento_inicial/` | 0.7952 | **0.8913** | **0.8606** | 0.7288 |
 
-A seleção é feita pelo maior *faithfulness* médio, com *answer relevancy* como critério de desempate. A comparação principal foi realizada **sem reranking**, para isolar o efeito do tamanho dos chunks.
+**Takeaways**
 
-Os resultados detalhados e as evidências estão em:
+- Config B (512/64) had the higher mean faithfulness in all three runs, so the selection is stable.
+- Answer relevancy is noisier: in the initial run one 512 answer received a relevancy score of 0.0, which pulled that mean down and made 256 win on this metric in that run.
+- With only six questions, differences of a few hundredths are within run-to-run variation and should be read as indicative.
 
-- `resultados/ragas_comparacao.csv` — métricas por pergunta e configuração (12 avaliações);
-- `resultados/ragas_medias.csv` — médias por configuração;
-- `resultados/resumo_avaliacao.md` — síntese do experimento;
-- `resultados/evidencias_respostas.json` — respostas, contextos e fontes utilizadas;
-- `resultados/configuracao_vencedora.json` — configuração selecionada.
+Files in `resultados/` (reference run):
 
-## 5. Funcionalidades adicionais
+- `ragas_comparacao.csv`: per-question metrics for each configuration (12 rows)
+- `ragas_medias.csv`: mean metrics per configuration
+- `resumo_avaliacao.md`: summary of the experiment
+- `evidencias_respostas.json`: answers, retrieved contexts and sources
+- `configuracao_vencedora.json`: selected configuration
+- `verificacao_entrega.json`: automated consistency checks (document count, pages, RAGAS rows, citation validity)
 
-- **Filtragem por metadados:** documentos identificados por categoria e outros atributos, com filtros aplicados à recuperação no ChromaDB por meio de `where`.
-- **Reranking opcional:** reordenação dos trechos recuperados com o cross-encoder `cross-encoder/ms-marco-MiniLM-L-6-v2`. Não altera a comparação principal de chunking.
-- **Interface Gradio:** chat integrado ao RAG, apresentação de fontes e funcionalidades mantidas do CKP01.
-- **Saídas estruturadas:** schemas Pydantic para validação de dados e proveniência.
-- **Memória conversacional:** histórico por sessão com limite aproximado de 1.200 tokens na aba conversacional. Na aba RAG, as consultas devem ser autossuficientes, pois o contexto é recuperado dos documentos.
+## Getting started
 
-## 6. Requisitos e execução local
-
-**Requisitos:** Python 3.11 ou 3.12, Ollama instalado, acesso à internet para as chamadas ao modelo na nuvem e uma chave `OLLAMA_API_KEY` válida. A instalação das dependências utiliza `requirements.txt`.
-
-Na raiz do projeto, execute no PowerShell:
+**Requirements:** Python 3.11 or 3.12, [Ollama](https://ollama.com/) installed, internet access for the cloud model, and a valid `OLLAMA_API_KEY`.
 
 ```powershell
 python -m venv .venv
@@ -109,61 +121,76 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Configure `OLLAMA_API_KEY` no `.env` (sem publicar o arquivo) e instale o modelo local de embeddings:
+Set `OLLAMA_API_KEY` in `.env` (never commit this file), then pull the embedding model:
 
 ```powershell
 ollama pull nomic-embed-text
 ```
 
-Em seguida:
+Run the pipeline:
 
 ```powershell
-python -m scripts.baixar_fontes
-python -m scripts.indexar
-python -m scripts.avaliar
-python -m app.main
+python -m scripts.baixar_fontes   # optional: download the source PDFs
+python -m scripts.indexar         # build the vector index
+python -m scripts.avaliar         # run the RAGAS evaluation
+python -m app.main                # launch the Gradio app
 ```
 
-A interface é disponibilizada em **http://127.0.0.1:7860**. Os PDFs já incluídos em `data/documentos/` podem ser reutilizados, sem download adicional. Para executar testes automatizados:
+The interface is served at http://127.0.0.1:7860. The PDFs in `data/documentos/` can be reused without downloading them again.
 
-```powershell
-python -m pytest -q
-```
-
-O reranking é opcional e requer instalação adicional:
+To enable reranking (installs PyTorch, a large download):
 
 ```powershell
 pip install -r requirements-rerank.txt
 ```
 
-As dependências foram fixadas para preservar a compatibilidade do ambiente de testes. Consulte `VERSOES_TESTADAS.txt` para o registro das versões.
+Then set `RAG_RERANK=1` in `.env` or tick the checkbox in the interface.
 
-## 7. Notebook Google Colab
+## Tests
 
-**[Acessar o notebook no Google Colab](https://colab.research.google.com/drive/16VuxyZ66ZvLTrOr8QRwVJs4oU_It2T07?usp=sharing)**
+```powershell
+python -m pytest -q
+```
 
-Para reproduzir a atividade:
+The suite needs no API key and makes no network calls to the model. It covers:
 
-1. Abra `notebooks/CKP02_DocMind_RAG.ipynb` no Google Colab.
-2. Cadastre `OLLAMA_API_KEY` nos **Secrets** do Colab e autorize o acesso ao notebook.
-3. Execute todas as células, fornecendo o arquivo de entrega do projeto quando solicitado pela primeira célula.
-4. Verifique a indexação, as seis perguntas, as métricas RAGAS e a tabela comparativa.
-5. Salve o notebook **com os outputs**, habilite permissão de **leitor** pelo link e exporte uma cópia `.ipynb`.
+- project structure: Python syntax, chunking parameters (overlap between 10% and 15%), source manifest with official URLs, test questions, valid notebook
+- Pydantic validators (empty fields, missing source URLs)
+- indexing, caching and metadata filtering in ChromaDB, using deterministic fake embeddings
+- citation checking: answers that cite non-retrieved chunks, or no chunk at all, are rejected
+- the Gradio interface builds and the RAGAS module imports
 
+The same suite runs on every push through GitHub Actions (`.github/workflows/tests.yml`).
 
+## Notebook
 
-## 8. Como adicionar documentos à base
+`notebooks/CKP02_DocMind_RAG.ipynb` reproduces the full pipeline, from indexing to the RAGAS comparison. Click the **Open in Colab** badge at the top, add `OLLAMA_API_KEY` under Colab **Secrets**, and run all cells; the first cell clones this repository. It can also be executed locally from the project root with `python -m scripts.executar_notebook`.
 
-1. Adicione um arquivo PDF textual, TXT ou Markdown (UTF-8) a `data/documentos/`.
-2. Registre a origem em `data/fontes.json`, preenchendo `arquivo`, `titulo`, `url`, `tipo`, `data`, `categoria` e `instituicao`.
-3. Execute `python -m scripts.indexar` para atualizar o índice vetorial.
-4. Se a base de conhecimento mudar, revise as perguntas de teste e execute novamente `python -m scripts.avaliar` para atualizar as métricas e a escolha do chunking.
+The notebook, code comments and the chatbot's answers are in Portuguese, since the source documents are Brazilian.
 
-PDFs exclusivamente escaneados precisam passar por OCR antes da ingestão. Os originais são preservados.
+## Adding your own documents
 
-## 9. Organização da entrega
+1. Put a text-based PDF, TXT or Markdown (UTF-8) file in `data/documentos/`.
+2. Register it in `data/fontes.json` with `arquivo`, `titulo`, `url`, `tipo`, `data`, `categoria` and `instituicao`.
+3. Run `python -m scripts.indexar` to update the index.
+4. If the knowledge base changed, review the test questions and re-run `python -m scripts.avaliar`.
 
-A entrega inclui o código-fonte, o README, o notebook `.ipynb` executado, os cinco documentos reais da base e os arquivos de evidência da avaliação.
+Scanned-only PDFs need OCR before ingestion.
 
+## Limitations
 
+- Answers are limited to the five indexed documents and may not cover other topics.
+- The evaluation uses only six questions, so the metrics are indicative, not definitive.
+- The same model family (Gemma 4) generates the answers and acts as the RAGAS judge, which can bias scores upward.
+- Some publications describe rules in force at their publication date; current regulation should be checked.
+- In the RAG tab, each query should be self-contained, since context comes from the documents rather than from chat history.
 
+## Roadmap
+
+- Expose `app.rag.buscar` as a tool in an agent workflow
+- Expand the document base and the evaluation question set
+- Use a different model as the RAGAS judge and report averages over several runs
+
+## About
+
+Developed by **Miguel Piedade** ([@miguel-piedade-cs](https://github.com/miguel-piedade-cs)) as part of the Computer Science program at FIAP (São Paulo, Brazil).
